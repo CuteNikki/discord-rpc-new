@@ -70,6 +70,12 @@ export class Client extends EventEmitter {
   private maxReconnectAttempts: number;
 
   /**
+   * True once Discord turned a login away, e.g. for an unknown client ID.
+   * Trying again wouldn't change that, so nothing reconnects until the next login().
+   */
+  private isRefused = false;
+
+  /**
    * Initializes a new RPC Client instance.
    */
   constructor(options?: ClientOptions) {
@@ -88,11 +94,13 @@ export class Client extends EventEmitter {
     });
 
     this.connection.onClose(() => {
+      if (this.isDestroyed || this.isRefused) return;
       if (this.isReady) {
         this.isReady = false;
         this.emit('disconnected');
-        this.attemptReconnect();
       }
+      // Also when it closed before READY, e.g. while Discord is still starting
+      this.attemptReconnect();
     });
   }
 
@@ -150,7 +158,8 @@ export class Client extends EventEmitter {
    *   If omitted, login() only settles once READY fires or reconnect attempts
    *   are exhausted (see `maxReconnectAttempts` in ClientOptions).
    * @returns Promise that resolves when login is successful, rejects if the
-   *   connection can't be established (timeout, or max reconnect attempts reached).
+   *   connection can't be established (timeout, or max reconnect attempts reached)
+   *   or Discord refuses it, e.g. for an unknown client ID. The error then has Discord's `code`.
    */
   async login({
     clientId,
@@ -166,6 +175,7 @@ export class Client extends EventEmitter {
     timeout?: number;
   }): Promise<ReadyResponse> {
     this.clientId = clientId;
+    this.isRefused = false;
     await this.connectWithRetry();
 
     return new Promise((resolve, reject) => {
@@ -189,19 +199,29 @@ export class Client extends EventEmitter {
         reject(new Error('Failed to connect to Discord: max reconnect attempts reached'));
       };
 
+      // Before READY, this is Discord closing the connection with a reason
+      const onRefused = (data?: { code?: number; message?: string }) => {
+        cleanup();
+        this.isRefused = true;
+        this.connection.destroy();
+        reject(Object.assign(new Error(`Discord refused the connection: ${data?.message ?? 'no reason given'}`), { code: data?.code }));
+      };
+
       const cleanup = () => {
         if (timer) clearTimeout(timer);
         this.off(Event.READY, onReady);
         this.off('reconnect_failed', onReconnectFailed);
+        this.off('disconnected', onRefused);
       };
 
       this.once(Event.READY, onReady);
       this.once('reconnect_failed', onReconnectFailed);
+      this.once('disconnected', onRefused);
     });
   }
 
   /**
-   * Attempts to reconnect to Discord with exponential backoff.
+   * Connects to Discord, and tries again every 5 seconds if that fails.
    */
   private async connectWithRetry() {
     if (this.isDestroyed) return;
