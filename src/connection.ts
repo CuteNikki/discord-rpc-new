@@ -121,6 +121,9 @@ export class SocketConnection {
    * to the Client's centralized handler.
    */
   private setupBufferHandler() {
+    // A previous connection may have broken off in the middle of a packet
+    this.buffer = Buffer.alloc(0);
+
     this.socket?.on('data', (chunk: Buffer) => {
       // Your original logic: Append new data to our existing buffer
       this.buffer = Buffer.concat([this.buffer, chunk]);
