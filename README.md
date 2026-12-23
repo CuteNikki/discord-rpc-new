@@ -11,7 +11,7 @@ A lightweight, high-performance **Discord RPC** client built from the ground up 
 - **Runtime Agnostic:** First-class support for Bun (using `.ts` source) and Node.js (via ESM/CJS).
 - **Fully Typed:** Complete TypeScript interfaces for Activities, Assets, and Opcodes based on Discord's latest official documentation.
 - **Clickable URLs:** Native support for the new official Rich Presence URL routing (`state_url`, `details_url`, etc.).
-- **Bulletproof Stability:** Auto-reconnection with exponential backoff. If Discord crashes or restarts, your client smoothly reconnects and restores your last known activity.
+- **Bulletproof Stability:** Automatic reconnection every 5 seconds, for as long as it takes or up to `maxReconnectAttempts`. If Discord crashes or restarts, your client smoothly reconnects and restores your last known activity.
 - **Zero Dependencies:** Uses native IPC pipes/sockets for maximum efficiency without the bloat.
 
 ## 📦 Installation
@@ -54,11 +54,11 @@ console.log('Logged in as:', response.user.username);
 // Example activity payload showing off the new clickable URLs!
 const activity = new PresenceBuilder()
   .setType(ActivityType.Playing)
-  .setDetails('Testing discord-rpc-new', '[https://github.com/CuteNikki/discord-rpc-new](https://github.com/CuteNikki/discord-rpc-new)')
+  .setDetails('Testing discord-rpc-new', 'https://github.com/CuteNikki/discord-rpc-new')
   .setState('In a flow state')
-  .setLargeImage('some-image', 'Hover Text!', '[https://example.com](https://example.com)')
+  .setLargeImage('some-image', 'Hover Text!', 'https://example.com')
   .setStartTimestamp(Date.now())
-  .addButton('View Repository', '[https://github.com/CuteNikki/discord-rpc-new](https://github.com/CuteNikki/discord-rpc-new)')
+  .addButton('View Repository', 'https://github.com/CuteNikki/discord-rpc-new')
   .build();
 
 client.setActivity(activity);
@@ -77,6 +77,7 @@ const { code } = await client.authorize({
 const { access_token } = await client.exchangeCode({
   clientId: DISCORD_CLIENT_ID,
   clientSecret: DISCORD_CLIENT_SECRET,
+  redirectUri: 'http://localhost', // One of the redirects set for your application
   code,
 });
 
