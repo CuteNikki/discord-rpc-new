@@ -81,38 +81,46 @@ export class SocketConnection {
       useablePath.push(socketPath);
     }
 
-    if (useablePath.length === 0) {
-      // Skip to the next pipe ID if no useable path is found
-      return this.connect(index + 1);
+    // The old connection is done, also when it hasn't noticed yet
+    this.destroy();
+
+    // One at a time, as several can exist: another Discord app's, or a dead one left behind by a crash
+    for (const path of useablePath) {
+      try {
+        const socket = await this.tryConnect(path);
+        this.socket = socket;
+        this.setupBufferHandler(socket);
+        return;
+      } catch (err: any) {
+        // Nobody is listening there, so try the next one
+        if (err.code !== 'ENOENT' && err.code !== 'ECONNREFUSED') throw err;
+      }
     }
 
+    return this.connect(index + 1);
+  }
+
+  /**
+   * Opens a socket on a single path.
+   * @param path Path of the socket or pipe
+   * @returns Promise that resolves with the connected socket
+   */
+  private tryConnect(path: string): Promise<Socket> {
     return new Promise((resolve, reject) => {
-      for (const path of useablePath) {
-        // Clean up old socket if it exists from a previous failed attempt
-        if (this.socket) {
-          this.socket.destroy();
-          this.socket.removeAllListeners();
-        }
+      const socket = connect(path);
 
-        this.socket = connect(path);
+      const onError = (err: Error) => {
+        socket.destroy();
+        reject(err);
+      };
 
-        this.socket.once('connect', () => {
-          this.socket?.removeAllListeners('error'); // Stop the retry logic once connected
-          this.setupBufferHandler();
-          resolve();
-        });
-
-        this.socket.once('error', (err: any) => {
-          this.socket?.destroy();
-
-          // Only retry if the pipe doesn't exist
-          if (err.code === 'ENOENT') {
-            resolve(this.connect(index + 1));
-          } else {
-            reject(err);
-          }
-        });
-      }
+      socket.once('error', onError);
+      socket.once('connect', () => {
+        socket.off('error', onError);
+        // A broken connection also closes, which is where it's handled
+        socket.on('error', () => {});
+        resolve(socket);
+      });
     });
   }
 
@@ -120,11 +128,12 @@ export class SocketConnection {
    * Preserves your original buffering logic while linking it
    * to the Client's centralized handler.
    */
-  private setupBufferHandler() {
+  private setupBufferHandler(socket: Socket) {
     // A previous connection may have broken off in the middle of a packet
     this.buffer = Buffer.alloc(0);
 
-    this.socket?.on('data', (chunk: Buffer) => {
+    socket.on('data', (chunk: Buffer) => {
+      if (this.socket !== socket) return;
       // Your original logic: Append new data to our existing buffer
       this.buffer = Buffer.concat([this.buffer, chunk]);
 
@@ -147,7 +156,9 @@ export class SocketConnection {
       }
     });
 
-    this.socket?.on('close', () => {
+    socket.on('close', () => {
+      // Only the current connection counts, not one that was replaced or closed on purpose
+      if (this.socket !== socket) return;
       this.closeCallback?.();
     });
   }
@@ -156,7 +167,9 @@ export class SocketConnection {
    * Closes the socket connection to Discord.
    */
   destroy() {
-    this.socket?.destroy();
+    const socket = this.socket;
+    this.socket = undefined;
+    socket?.destroy();
   }
 
   /**

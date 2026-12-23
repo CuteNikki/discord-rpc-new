@@ -210,7 +210,10 @@ export class Client extends EventEmitter {
     try {
       await this.connection.connect();
       // destroy() may have run while we were awaiting connect() above.
-      if (this.isDestroyed) return;
+      if (this.isDestroyed) {
+        this.connection.destroy();
+        return;
+      }
       // If we get here, we connected! Send Handshake immediately.
       this.connection.send(OpCode.HANDSHAKE, { v: 1, client_id: this.clientId });
     } catch (err) {
